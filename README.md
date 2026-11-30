@@ -1,5 +1,7 @@
 # Mawid (موعد)
 
+[![CI](https://github.com/darkxgs/mawid/actions/workflows/ci.yml/badge.svg)](https://github.com/darkxgs/mawid/actions/workflows/ci.yml)
+
 Online booking, WhatsApp reminders and a live schedule for clinics, salons and studios in the Gulf. Arabic first, English one tap away.
 
 **Live demo:** https://mawid-bay.vercel.app
@@ -63,6 +65,18 @@ The application checks availability first for a good error message, but correctn
 
 **The assistant proposes, the owner decides.** Typed questions go through a pure, tested function (`src/lib/assistant/understand.ts`) that picks out the intent, the day ("بكرة", "next Thursday", "29/10"), the part of the day, the service, the team member, and a customer's name or phone. Each reply is computed from live data and offers the follow-ups as buttons. Booking, moving and cancelling always stop at a confirm card, and the write is a separate step that re-checks the time with the same guarded functions as the booking page, so a stale card can't double-book. Steps coming from the browser are validated with Zod and every query is scoped to the signed-in business. The operations sit behind one interface (`src/server/assistant.ts`), so a language model could later replace the matcher without touching the writes.
 
+## How it's tested
+
+Every push and pull request runs two jobs on GitHub Actions: typecheck, lint, unit and integration tests and a production build in one, browser tests in the other.
+
+| Layer | What it covers | Where |
+|---|---|---|
+| Unit | The availability engine (working hours, minimum notice, cleaning gaps, the booking window, picking the least busy person) and the English/Arabic question parser | `src/lib/availability.test.ts`, `test/understand.test.ts` |
+| Integration, on a real Postgres engine | Holds, confirmations, moves and cancels against the actual schema and constraints. Five holds fired at one slot at the same moment; exactly one wins. The assistant's writes, reminders that send once, tenant scoping | `test/*.test.ts` (PGlite, in memory) |
+| End to end, in Chromium | A patient books and gets a confirmation; the form refuses missing details; the page opens in Arabic, right to left, and switches to English; a new online booking appears on the front desk's list. Each runs on a desktop and a phone-sized screen | `e2e/booking.spec.ts` (Playwright) |
+
+The browser tests run the production build against a fresh embedded database seeded with the demo clinic, so they need no external services and each run starts clean. Server code takes "now" as an argument where it matters, so tests with fixed dates keep passing as the calendar moves on.
+
 ## Run it locally
 
 ```bash
@@ -74,6 +88,8 @@ No database setup needed: without `DATABASE_URL` the app runs an embedded Postgr
 
 ```bash
 npm test           # unit tests, plus integration tests on a real Postgres engine (PGlite, in memory)
+npx playwright install chromium   # once
+npm run test:e2e   # browser tests: builds the app and drives it in Chromium, desktop and mobile
 npm run typecheck
 npm run lint
 ```
@@ -106,6 +122,7 @@ src/
   lib/assistant/         reading English and Arabic questions into steps
   server/                bookings, notifications, reminders, assistant replies
 test/                    integration tests on PGlite
+e2e/                     browser tests (Playwright)
 ```
 
 ## Credits
