@@ -20,7 +20,7 @@ async function InsightsLoader({ searchParams }: PageProps<"/dashboard/insights">
   await connection();
   const sp = await searchParams;
   const days = [7, 28, 90].includes(Number(sp.days)) ? Number(sp.days) : 28;
-  const { db, business } = await requireBusiness();
+  const { db, business } = await requireBusiness("insights.view");
   const catalog = await getCatalog(db, business, { includeInactive: true });
   const data = await getInsights(business, catalog, new Date(), days);
   return <InsightsView data={data} currency={business.currency} weekStart={business.currency === "AED" ? 1 : 0} />;

@@ -8,13 +8,14 @@ import type { Catalog } from "./catalog";
 import { cancelBooking, confirmHold, getAvailability, holdSlot, rescheduleBooking, rulesOf } from "./bookings";
 import { BookingError, type BookingErrorCode } from "./errors";
 import { notifyBooking } from "./notify";
+import { audit, type Actor } from "./team";
 
 /**
  * What the front-desk assistant can do, bound to one signed-in business. The
  * chat decides which of these to call; every write goes through the same
  * guarded functions as the public booking page.
  */
-export type AssistantContext = { db: DB; business: Business; catalog: Catalog; now: Date; defer: (fn: () => Promise<unknown>) => void };
+export type AssistantContext = { db: DB; business: Business; catalog: Catalog; now: Date; defer: (fn: () => Promise<unknown>) => void; actor?: Actor };
 
 export type FoundBooking = ReturnType<typeof describe>;
 export type OpError = BookingErrorCode | "bad_phone";
@@ -42,6 +43,9 @@ const toMin = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slic
 
 export function assistantOps(ctx: AssistantContext) {
   const { db, business, catalog } = ctx;
+  // Writes from the dashboard assistant go to the audit log under whoever is signed in.
+  const record = (action: string, targetId: string, summary: string) =>
+    ctx.actor ? audit(db, business.id, ctx.actor, { action, targetId, summary }) : Promise.resolve();
   const tz = business.timezone;
   // Staff can book at short notice and further ahead than the public page.
   const staffRules = { ...rulesOf(business), minNoticeMin: 0, maxAdvanceDays: 365 };
@@ -182,6 +186,7 @@ export function assistantOps(ctx: AssistantContext) {
         });
         const b = await confirmHold(db, business, { bookingId: hold.id, token: hold.manageToken, customer: { name: input.name, phone } });
         if (input.sendConfirmation !== false) ctx.defer(() => notifyBooking(db, b.id, "confirmation"));
+        await record("booking.create", b.id, `Booked ${input.name} through the assistant`);
         return { ok: true, booking: describe(ctx, b, { name: input.name, phone }) };
       } catch (e) {
         if (e instanceof BookingError) return { ok: false, error: e.code };
@@ -195,6 +200,7 @@ export function assistantOps(ctx: AssistantContext) {
       try {
         const b = await cancelBooking(db, row.b.id);
         ctx.defer(() => notifyBooking(db, b.id, "cancellation"));
+        await record("booking.cancelled", b.id, "Booking cancelled through the assistant");
         return { ok: true, booking: describe(ctx, b, row.c) };
       } catch (e) {
         if (e instanceof BookingError) return { ok: false, error: e.code };
@@ -213,6 +219,7 @@ export function assistantOps(ctx: AssistantContext) {
           rules: staffRules,
         });
         ctx.defer(() => notifyBooking(db, b.id, "reschedule"));
+        await record("booking.move", b.id, `Moved a booking to ${q.date} ${q.time} through the assistant`);
         return { ok: true, booking: describe(ctx, b, row.c) };
       } catch (e) {
         if (e instanceof BookingError) return { ok: false, error: e.code };

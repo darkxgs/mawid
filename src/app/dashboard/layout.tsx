@@ -7,6 +7,8 @@ import { SideNav, TopNav } from "@/components/dashboard/nav";
 import { buttonClass } from "@/components/ui";
 import { DEMO } from "@/db/seed";
 import { requireBusiness } from "@/server/auth";
+import { userName } from "@/server/team";
+import { ROLE_LABEL } from "@/lib/permissions";
 import { logout } from "../(auth)/actions";
 
 export default function DashboardLayout({ children }: LayoutProps<"/dashboard">) {
@@ -19,7 +21,8 @@ export default function DashboardLayout({ children }: LayoutProps<"/dashboard">)
 
 async function Shell({ children }: { children: React.ReactNode }) {
   await connection();
-  const { business } = await requireBusiness();
+  const { db, business, role, session } = await requireBusiness();
+  const me = await userName(db, session.userId);
   const isDemo = business.id === DEMO.businessId;
   const publicHref = `/b/${business.slug}`;
   return (
@@ -36,9 +39,13 @@ async function Shell({ children }: { children: React.ReactNode }) {
           </a>
         </div>
         <div className="mt-6">
-          <SideNav />
+          <SideNav role={role} />
         </div>
-        <form action={logout} className="mt-auto">
+        <div className="mt-auto px-3 pb-2">
+          <p className="truncate text-[13.5px] font-medium">{me}</p>
+          <p className="text-[12.5px] text-muted">{ROLE_LABEL[role]}</p>
+        </div>
+        <form action={logout}>
           <button type="submit" className="flex h-9 w-full items-center gap-3 rounded-[9px] px-3 text-[14px] text-muted transition-colors hover:bg-mist-2 hover:text-ink">
             <LogOut className="size-4" aria-hidden />
             Sign out
@@ -56,7 +63,7 @@ async function Shell({ children }: { children: React.ReactNode }) {
               Booking page
             </a>
           </div>
-          <TopNav />
+          <TopNav role={role} />
         </header>
         {isDemo ? (
           <div className="border-b border-saffron/30 bg-saffron-soft px-4 py-2 text-[13px] text-ink sm:px-8">

@@ -195,4 +195,60 @@ UPDATE businesses SET cover_url = '/media/treatment-room.webp'
   WHERE cover_url LIKE 'https://d8j0ntlcm91z4.cloudfront.net/%';
 `,
   },
+  {
+    name: "0005_team_access",
+    sql: /* sql */ `
+-- Team access: the owner invites staff by email with a role, staff sign in
+-- with their organisation's Microsoft (Entra ID) account, and every change to
+-- bookings, settings and access is written to an audit log.
+
+-- People who only ever sign in with Microsoft have no password.
+ALTER TABLE users ALTER COLUMN password_hash DROP NOT NULL;
+
+-- The Entra ID tenant (directory) whose accounts may sign in to this business.
+ALTER TABLE businesses ADD COLUMN entra_tenant_id text;
+
+-- Team members other than the owner (the owner is businesses.owner_id).
+CREATE TABLE members (
+  business_id text NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+  user_id     text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  role        text NOT NULL CHECK (role IN ('reception','doctor')),
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (business_id, user_id)
+);
+
+CREATE TABLE invites (
+  id          text PRIMARY KEY,
+  business_id text NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+  email       text NOT NULL,
+  role        text NOT NULL CHECK (role IN ('reception','doctor')),
+  invited_by  text REFERENCES users(id) ON DELETE SET NULL,
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  accepted_at timestamptz
+);
+CREATE UNIQUE INDEX invites_open_email_idx ON invites(business_id, lower(email)) WHERE accepted_at IS NULL;
+
+-- External sign-in identities. For Entra ID the subject is "<tenant id>:<object id>",
+-- which stays the same if the person's email changes.
+CREATE TABLE identities (
+  provider   text NOT NULL,
+  subject    text NOT NULL,
+  user_id    text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (provider, subject)
+);
+
+CREATE TABLE audit_log (
+  id          text PRIMARY KEY,
+  business_id text NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+  actor_id    text REFERENCES users(id) ON DELETE SET NULL,
+  actor_name  text NOT NULL,
+  action      text NOT NULL,
+  target_id   text,
+  summary     text NOT NULL,
+  created_at  timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX audit_log_business_idx ON audit_log(business_id, created_at DESC);
+`,
+  },
 ];

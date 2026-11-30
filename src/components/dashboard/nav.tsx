@@ -2,6 +2,8 @@
 
 import {
   BarChart3,
+  History,
+  KeyRound,
   CalendarDays,
   Layers,
   ListChecks,
@@ -13,6 +15,7 @@ import {
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/components/ui";
+import { can, PAGE_PERMISSION, type Role } from "@/lib/permissions";
 
 export const NAV = [
   { href: "/dashboard", label: "Today", icon: CalendarDays },
@@ -23,13 +26,17 @@ export const NAV = [
   { href: "/dashboard/services", label: "Services", icon: Layers },
   { href: "/dashboard/team", label: "Team & hours", icon: Users },
   { href: "/dashboard/settings", label: "Settings", icon: Settings },
+  { href: "/dashboard/access", label: "Access", icon: KeyRound },
+  { href: "/dashboard/activity", label: "Activity", icon: History },
 ] as const;
 
-export function SideNav() {
+const visible = (role: Role) => NAV.filter((n) => can(role, PAGE_PERMISSION[n.href]));
+
+export function SideNav({ role }: { role: Role }) {
   const path = usePathname();
   return (
     <nav aria-label="Dashboard" className="grid gap-0.5">
-      {NAV.map(({ href, label, icon: Icon }) => {
+      {visible(role).map(({ href, label, icon: Icon }) => {
         const active = href === "/dashboard" ? path === href : path.startsWith(href);
         return (
           <Link
@@ -50,11 +57,11 @@ export function SideNav() {
   );
 }
 
-export function TopNav() {
+export function TopNav({ role }: { role: Role }) {
   const path = usePathname();
   return (
     <nav aria-label="Dashboard" className="scrollbar-none -mx-4 flex gap-1 overflow-x-auto px-4">
-      {NAV.map(({ href, label }) => {
+      {visible(role).map(({ href, label }) => {
         const active = href === "/dashboard" ? path === href : path.startsWith(href);
         return (
           <Link

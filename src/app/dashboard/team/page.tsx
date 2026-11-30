@@ -20,7 +20,7 @@ export default function TeamPage() {
 
 async function Team() {
   await connection();
-  const { db, business } = await requireBusiness();
+  const { db, business } = await requireBusiness("catalog.manage");
   const catalog = await getCatalog(db, business, { includeInactive: true });
   const ids = catalog.staff.map((s) => s.id);
   const off = ids.length

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
+import { entraConfig } from "@/server/entra";
 import { LoginForm } from "./login-form";
 
 export const metadata: Metadata = { title: "Sign in" };
@@ -16,7 +17,7 @@ export default function LoginPage() {
         </Link>
       </p>
       <Suspense>
-        <LoginForm />
+        <LoginForm microsoft={!!entraConfig()} />
       </Suspense>
     </>
   );
