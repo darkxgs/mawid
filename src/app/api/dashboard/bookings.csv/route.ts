@@ -1,7 +1,6 @@
 import type { NextRequest } from "next/server";
-import { getDb } from "@/db";
-import { readSession } from "@/server/auth";
-import { getBusinessById, getCatalog } from "@/server/catalog";
+import { sessionAccess } from "@/server/auth";
+import { getCatalog } from "@/server/catalog";
 import { listBookings, PAGE_SIZE } from "@/server/dashboard";
 import { parseBookingFilters } from "@/server/filters";
 
@@ -13,11 +12,9 @@ const cell = (v: unknown) => {
 };
 
 export async function GET(req: NextRequest) {
-  const session = await readSession();
-  if (!session) return new Response("Sign in first.", { status: 401 });
-  const db = await getDb();
-  const business = await getBusinessById(db, session.businessId);
-  if (!business || business.ownerId !== session.userId) return new Response("Sign in first.", { status: 401 });
+  const access = await sessionAccess("bookings.view");
+  if (!access) return new Response("Sign in first.", { status: 401 });
+  const { db, business } = access;
   const catalog = await getCatalog(db, business, { includeInactive: true });
   const names = new Map(catalog.staff.map((s) => [s.id, s.name]));
   const filters = parseBookingFilters(Object.fromEntries(req.nextUrl.searchParams));

@@ -18,7 +18,7 @@ export default function SettingsPage() {
 
 async function Settings() {
   await connection();
-  const { business } = await requireBusiness();
+  const { business } = await requireBusiness("settings.manage");
   const base = appUrl();
   const url = `${base}/b/${business.slug}`;
   const qr = await QRCode.toString(url, { type: "svg", margin: 0, color: { dark: "#0f2e35", light: "#0000" }, errorCorrectionLevel: "M" });

@@ -16,7 +16,7 @@ export const users = pgTable("users", {
   id: text("id").primaryKey(),
   email: text("email").notNull().unique(),
   name: text("name").notNull(),
-  passwordHash: text("password_hash").notNull(),
+  passwordHash: text("password_hash"),
   createdAt: ts("created_at").notNull().defaultNow(),
 });
 
@@ -42,6 +42,7 @@ export const businesses = pgTable("businesses", {
   holdMinutes: integer("hold_minutes").notNull().default(5),
   cancelWindowHours: integer("cancel_window_hours").notNull().default(4),
   whatsappEnabled: boolean("whatsapp_enabled").notNull().default(true),
+  entraTenantId: text("entra_tenant_id"),
   createdAt: ts("created_at").notNull().defaultNow(),
 });
 
@@ -152,6 +153,51 @@ export const notifications = pgTable("notifications", {
   body: text("body").notNull(),
   status: text("status").$type<"sent" | "failed" | "simulated">().notNull(),
   error: text("error"),
+  createdAt: ts("created_at").notNull().defaultNow(),
+});
+
+export type MemberRole = "reception" | "doctor";
+
+export const members = pgTable(
+  "members",
+  {
+    businessId: text("business_id").notNull(),
+    userId: text("user_id").notNull(),
+    role: text("role").$type<MemberRole>().notNull(),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.businessId, t.userId] })],
+);
+
+export const invites = pgTable("invites", {
+  id: text("id").primaryKey(),
+  businessId: text("business_id").notNull(),
+  email: text("email").notNull(),
+  role: text("role").$type<MemberRole>().notNull(),
+  invitedBy: text("invited_by"),
+  createdAt: ts("created_at").notNull().defaultNow(),
+  acceptedAt: ts("accepted_at"),
+});
+
+export const identities = pgTable(
+  "identities",
+  {
+    provider: text("provider").notNull(),
+    subject: text("subject").notNull(),
+    userId: text("user_id").notNull(),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.provider, t.subject] })],
+);
+
+export const auditLog = pgTable("audit_log", {
+  id: text("id").primaryKey(),
+  businessId: text("business_id").notNull(),
+  actorId: text("actor_id"),
+  actorName: text("actor_name").notNull(),
+  action: text("action").notNull(),
+  targetId: text("target_id"),
+  summary: text("summary").notNull(),
   createdAt: ts("created_at").notNull().defaultNow(),
 });
 
