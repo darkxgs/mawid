@@ -177,7 +177,7 @@ export function assistantOps(ctx: AssistantContext) {
           startsAt: zonedToUtc(input.date, toMin(input.time), tz),
           locale: input.language,
           source: "assistant",
-          now: new Date(),
+          now: ctx.now,
           rules: staffRules,
         });
         const b = await confirmHold(db, business, { bookingId: hold.id, token: hold.manageToken, customer: { name: input.name, phone } });
@@ -209,6 +209,7 @@ export function assistantOps(ctx: AssistantContext) {
         const b = await rescheduleBooking(db, business, catalog, row.b, {
           startsAt: zonedToUtc(q.date, toMin(q.time), tz),
           staffId: q.staffId ?? null,
+          now: ctx.now,
           rules: staffRules,
         });
         ctx.defer(() => notifyBooking(db, b.id, "reschedule"));
