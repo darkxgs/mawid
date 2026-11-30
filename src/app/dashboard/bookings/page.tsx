@@ -20,7 +20,7 @@ export default function BookingsPage(props: PageProps<"/dashboard/bookings">) {
 async function Bookings({ searchParams }: PageProps<"/dashboard/bookings">) {
   await connection();
   const filters = parseBookingFilters(await searchParams);
-  const { db, business } = await requireBusiness();
+  const { db, business } = await requireBusiness("bookings.view");
   const [catalog, result] = await Promise.all([
     getCatalog(db, business, { includeInactive: true }),
     listBookings(db, business, filters, new Date()),

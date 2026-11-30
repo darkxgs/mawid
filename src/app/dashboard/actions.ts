@@ -9,7 +9,9 @@ import { getCatalog } from "@/server/catalog";
 import { confirmHold, holdSlot, setBookingStatus } from "@/server/bookings";
 import { BookingError } from "@/server/errors";
 import { notifyBooking } from "@/server/notify";
-import { requireBusiness } from "@/server/auth";
+import { requireAccess } from "@/server/auth";
+import { audit } from "@/server/team";
+import { statusPermission, type Permission } from "@/lib/permissions";
 import { uniqueSlug } from "@/server/accounts";
 import { getBookingMessages } from "@/server/dashboard";
 import { currencyCountry, normalizePhone } from "@/lib/phone";
@@ -19,6 +21,16 @@ import { isDateStr, zonedToUtc } from "@/lib/time";
 export type ActionResult = { ok: true; message?: string } | { ok: false; error: string; fields?: Record<string, string> };
 
 const fail = (error: string, fields?: Record<string, string>): ActionResult => ({ ok: false, error, fields });
+
+const DENIED = fail("Your role doesn't allow that. Ask the clinic owner.");
+
+/** The signed-in business and actor, or null when the role lacks the permission. */
+async function authorize(permission: Permission) {
+  const ctx = await requireAccess(permission);
+  return ctx.allowed ? ctx : null;
+}
+
+const STATUS_WORD = { confirmed: "confirmed", completed: "marked completed", cancelled: "cancelled", no_show: "marked no-show" } as const;
 
 const BOOKING_ERRORS: Record<string, string> = {
   slot_taken: "That time was just taken. Pick another.",
@@ -32,10 +44,13 @@ const BOOKING_ERRORS: Record<string, string> = {
 /* -------------------------- bookings ------------------------------ */
 
 export async function setStatus(bookingId: string, status: "confirmed" | "completed" | "cancelled" | "no_show"): Promise<ActionResult> {
-  const { db, business } = await requireBusiness();
+  const ctx = await authorize(statusPermission(status));
+  if (!ctx) return DENIED;
+  const { db, business } = ctx;
   try {
     const row = await setBookingStatus(db, business.id, bookingId, status);
     if (status === "cancelled") after(() => notifyBooking(db, row.id, "cancellation"));
+    await audit(db, business.id, await ctx.actor(), { action: `booking.${status}`, targetId: row.id, summary: `Booking ${STATUS_WORD[status]}` });
   } catch (e) {
     if (e instanceof BookingError) return fail(BOOKING_ERRORS[e.code] ?? "Couldn't update the booking.");
     throw e;
@@ -45,7 +60,9 @@ export async function setStatus(bookingId: string, status: "confirmed" | "comple
 }
 
 export async function bookingMessages(bookingId: string) {
-  const { db, business } = await requireBusiness();
+  const ctx = await authorize("messages.view");
+  if (!ctx) return [];
+  const { db, business } = ctx;
   return getBookingMessages(db, business.id, bookingId);
 }
 
@@ -62,7 +79,9 @@ const NewBooking = z.object({
 
 /** Phone and walk-in bookings made by staff. Same guards as online bookings. */
 export async function createBooking(_: ActionResult | null, form: FormData): Promise<ActionResult> {
-  const { db, business } = await requireBusiness();
+  const ctx = await authorize("bookings.write");
+  if (!ctx) return DENIED;
+  const { db, business } = ctx;
   const parsed = NewBooking.safeParse(Object.fromEntries(form));
   if (!parsed.success) {
     const fe = z.flattenError(parsed.error).fieldErrors as Record<string, string[] | undefined>;
@@ -89,6 +108,7 @@ export async function createBooking(_: ActionResult | null, form: FormData): Pro
       notes: d.notes || null,
     });
     if (d.notify === "on") after(() => notifyBooking(db, booking.id, "confirmation"));
+    await audit(db, business.id, await ctx.actor(), { action: "booking.create", targetId: booking.id, summary: `Booked ${d.name} by phone or walk-in` });
   } catch (e) {
     if (e instanceof BookingError) return fail(BOOKING_ERRORS[e.code] ?? "Couldn't book that time.");
     throw e;
@@ -112,7 +132,9 @@ const ServiceForm = z.object({
 });
 
 export async function saveService(_: ActionResult | null, form: FormData): Promise<ActionResult> {
-  const { db, business } = await requireBusiness();
+  const ctx = await authorize("catalog.manage");
+  if (!ctx) return DENIED;
+  const { db, business } = ctx;
   const parsed = ServiceForm.safeParse(Object.fromEntries(form));
   if (!parsed.success) {
     const fe = z.flattenError(parsed.error).fieldErrors as Record<string, string[] | undefined>;
@@ -152,6 +174,7 @@ export async function saveService(_: ActionResult | null, form: FormData): Promi
     }
     if (allowed.length) await tx.insert(staffServices).values(allowed.map((staffId) => ({ staffId, serviceId: id })));
   });
+  await audit(db, business.id, await ctx.actor(), { action: "service.save", targetId: d.id || null, summary: `${d.id ? "Edited" : "Added"} the service ${d.name}` });
   refresh();
   return { ok: true, message: d.id ? "Service saved." : "Service added." };
 }
@@ -171,7 +194,9 @@ const StaffForm = z.object({
 });
 
 export async function saveStaff(_: ActionResult | null, form: FormData): Promise<ActionResult> {
-  const { db, business } = await requireBusiness();
+  const ctx = await authorize("catalog.manage");
+  if (!ctx) return DENIED;
+  const { db, business } = ctx;
   const parsed = StaffForm.safeParse(Object.fromEntries(form));
   if (!parsed.success) {
     const fe = z.flattenError(parsed.error).fieldErrors as Record<string, string[] | undefined>;
@@ -206,13 +231,17 @@ export async function saveStaff(_: ActionResult | null, form: FormData): Promise
     await tx.delete(staffServices).where(eq(staffServices.staffId, id));
     if (allowed.length) await tx.insert(staffServices).values(allowed.map((serviceId) => ({ staffId: id, serviceId })));
   });
+  await audit(db, business.id, await ctx.actor(), { action: "team.save", targetId: d.id || null, summary: `${d.id ? "Edited" : "Added"} ${d.name}'s profile and hours` });
   refresh();
   return { ok: true, message: d.id ? "Saved." : "Team member added." };
 }
 
 export async function setStaffActive(staffId: string, active: boolean): Promise<ActionResult> {
-  const { db, business } = await requireBusiness();
-  await db.update(staff).set({ active }).where(and(eq(staff.id, staffId), eq(staff.businessId, business.id)));
+  const ctx = await authorize("catalog.manage");
+  if (!ctx) return DENIED;
+  const { db, business } = ctx;
+  const [row] = await db.update(staff).set({ active }).where(and(eq(staff.id, staffId), eq(staff.businessId, business.id))).returning({ name: staff.name });
+  if (row) await audit(db, business.id, await ctx.actor(), { action: "team.active", targetId: staffId, summary: `${active ? "Showed" : "Hid"} ${row.name} on the booking page` });
   refresh();
   return { ok: true };
 }
@@ -225,7 +254,9 @@ const TimeOffForm = z.object({
 });
 
 export async function addTimeOff(_: ActionResult | null, form: FormData): Promise<ActionResult> {
-  const { db, business } = await requireBusiness();
+  const ctx = await authorize("catalog.manage");
+  if (!ctx) return DENIED;
+  const { db, business } = ctx;
   const parsed = TimeOffForm.safeParse(Object.fromEntries(form));
   if (!parsed.success) return fail("Pick the dates.");
   const d = parsed.data;
@@ -240,14 +271,18 @@ export async function addTimeOff(_: ActionResult | null, form: FormData): Promis
     endsAt: end,
     reason: d.reason || null,
   });
+  await audit(db, business.id, await ctx.actor(), { action: "team.time_off", targetId: d.staffId, summary: `Added time off from ${d.from} to ${d.to}` });
   refresh();
   return { ok: true, message: "Time off added. Those days are closed for booking." };
 }
 
 export async function removeTimeOff(id: string): Promise<ActionResult> {
-  const { db, business } = await requireBusiness();
+  const ctx = await authorize("catalog.manage");
+  if (!ctx) return DENIED;
+  const { db, business } = ctx;
   const team = await db.select({ id: staff.id }).from(staff).where(eq(staff.businessId, business.id));
-  if (team.length) await db.delete(timeOff).where(and(eq(timeOff.id, id), inArray(timeOff.staffId, team.map((t) => t.id))));
+  const removed = team.length ? await db.delete(timeOff).where(and(eq(timeOff.id, id), inArray(timeOff.staffId, team.map((t) => t.id)))).returning({ id: timeOff.id }) : [];
+  if (removed.length) await audit(db, business.id, await ctx.actor(), { action: "team.time_off", targetId: id, summary: "Removed time off" });
   refresh();
   return { ok: true };
 }
@@ -277,7 +312,9 @@ const Settings = z.object({
 });
 
 export async function saveSettings(_: ActionResult | null, form: FormData): Promise<ActionResult> {
-  const { db, business } = await requireBusiness();
+  const ctx = await authorize("settings.manage");
+  if (!ctx) return DENIED;
+  const { db, business } = ctx;
   const parsed = Settings.safeParse(Object.fromEntries(form));
   if (!parsed.success) {
     const fe = z.flattenError(parsed.error).fieldErrors as Record<string, string[] | undefined>;
@@ -308,6 +345,7 @@ export async function saveSettings(_: ActionResult | null, form: FormData): Prom
       whatsappEnabled: d.whatsappEnabled === "on",
     })
     .where(eq(businesses.id, business.id));
+  await audit(db, business.id, await ctx.actor(), { action: "settings.save", summary: "Changed the clinic settings" });
   refresh();
   return { ok: true, message: "Settings saved." };
 }

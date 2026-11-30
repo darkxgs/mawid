@@ -5,7 +5,7 @@ import { after } from "next/server";
 import { z } from "zod";
 import type { Reply, Step } from "@/lib/assistant/types";
 import { isDateStr } from "@/lib/time";
-import { requireBusiness } from "@/server/auth";
+import { requireAccess } from "@/server/auth";
 import { respond } from "@/server/assistant-replies";
 import { getCatalog } from "@/server/catalog";
 
@@ -48,14 +48,16 @@ const StepSchema = z.discriminatedUnion("t", [
 ]);
 
 export async function ask(step: Step, replyLang: "en" | "ar"): Promise<Reply> {
-  const { db, business } = await requireBusiness();
   const l = lang.catch("en").parse(replyLang);
+  const access = await requireAccess("assistant.use");
+  if (!access.allowed) return { lang: l, text: l === "ar" ? "دورك لا يسمح باستخدام المساعد." : "Your role doesn't include the assistant.", blocks: [], chips: [] };
+  const { db, business } = access;
   const parsed = StepSchema.safeParse(step);
   if (!parsed.success) {
     return { lang: l, text: l === "ar" ? "لم أفهم الطلب. جرّب مرة أخرى." : "That request didn't look right. Try again.", blocks: [], chips: [] };
   }
   const catalog = await getCatalog(db, business);
-  const reply = await respond({ db, business, catalog, now: new Date(), defer: (fn) => after(fn) }, parsed.data as Step, l);
+  const reply = await respond({ db, business, catalog, now: new Date(), defer: (fn) => after(fn), actor: await access.actor() }, parsed.data as Step, l);
   // Keep the rest of the dashboard in step after a booking changes.
   if (parsed.data.t.endsWith(".confirm")) refresh();
   return reply;

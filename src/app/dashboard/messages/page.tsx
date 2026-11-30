@@ -22,7 +22,7 @@ async function Messages({ searchParams }: PageProps<"/dashboard/messages">) {
   const sp = await searchParams;
   const kind = typeof sp.kind === "string" && KINDS.includes(sp.kind) ? sp.kind : null;
   const page = Math.max(1, Number(sp.page) || 1);
-  const { db, business } = await requireBusiness();
+  const { db, business } = await requireBusiness("messages.view");
   const data = await listMessages(db, business, { kind, page });
   return (
     <MessagesView

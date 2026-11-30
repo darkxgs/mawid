@@ -17,7 +17,7 @@ export default function ServicesPage() {
 
 async function Services() {
   await connection();
-  const { db, business } = await requireBusiness();
+  const { db, business } = await requireBusiness("catalog.manage");
   const catalog = await getCatalog(db, business, { includeInactive: true });
   return (
     <ServicesView

@@ -21,7 +21,7 @@ export default function TodayPage(props: PageProps<"/dashboard">) {
 async function Today({ searchParams }: PageProps<"/dashboard">) {
   await connection();
   const sp = await searchParams;
-  const { db, business } = await requireBusiness();
+  const { db, business } = await requireBusiness("bookings.view");
   let now = new Date();
   const today = localDate(now, business.timezone);
   // Development only: ?at=HH:MM renders the day as it looks at that local time

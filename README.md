@@ -23,6 +23,17 @@ Open the demo clinic from the home page (no sign-up), or book a visit as a patie
 - **Messages:** the outbox of everything sent to patients, in their language.
 - **Insights:** appointments per day, busiest hours, no-show rate, where bookings came from, how full each person's week was.
 - **Services, Team & hours, Settings:** bilingual services, shifts and breaks, time off, booking rules, the booking link with a QR code.
+- **Access and Activity:** the owner invites receptionists and doctors, who sign in with their work Microsoft account. Each role sees only its part of the dashboard, and every change (bookings, services, settings, who has access) is logged with who made it.
+
+**Roles**
+
+| | Owner | Reception | Doctor |
+|---|:-:|:-:|:-:|
+| See the schedule and bookings | ✓ | ✓ | ✓ |
+| Mark a visit done or a no-show | ✓ | ✓ | ✓ |
+| Book, move and cancel; use the assistant; read messages | ✓ | ✓ | |
+| Insights, services, team & hours, settings | ✓ | | |
+| Manage access, read the activity log | ✓ | | |
 
 ## Screens
 
@@ -40,6 +51,7 @@ Open the demo clinic from the home page (no sign-up), or book a visit as a patie
 | Data | Postgres with Drizzle ORM. PGlite (Postgres compiled to WASM) for local dev and tests |
 | UI | Tailwind CSS 4, Schibsted Grotesk + Noto Kufi Arabic, no component library |
 | Assistant | Rule-based intent matching in English and Arabic, replies built from live data. No language model, so it is instant, free to run and predictable |
+| Sign-in | Email and password for the owner (bcrypt, signed JWT cookie). Microsoft Entra ID for invited staff: OpenID Connect authorization code flow with PKCE, ID tokens checked with jose |
 | Messaging | WhatsApp Cloud API and Resend, both optional; without keys messages are recorded as "simulated" |
 | Hosting | Vercel (cron for reminders), any Postgres (Supabase, Neon) |
 
@@ -65,6 +77,10 @@ The application checks availability first for a good error message, but correctn
 
 **The assistant proposes, the owner decides.** Typed questions go through a pure, tested function (`src/lib/assistant/understand.ts`) that picks out the intent, the day ("بكرة", "next Thursday", "29/10"), the part of the day, the service, the team member, and a customer's name or phone. Each reply is computed from live data and offers the follow-ups as buttons. Booking, moving and cancelling always stop at a confirm card, and the write is a separate step that re-checks the time with the same guarded functions as the booking page, so a stale card can't double-book. Steps coming from the browser are validated with Zod and every query is scoped to the signed-in business. The operations sit behind one interface (`src/server/assistant.ts`), so a language model could later replace the matcher without touching the writes.
 
+**Roles are checked on the server, every time.** One table (`src/lib/permissions.ts`) says what each role may do. Every page, server action and API route asks for a permission before it reads or writes, and the role is read from the database on each request rather than trusted from the session cookie, so removing someone or changing their role takes effect on their next click. The navigation hides what a role can't open, but that is a convenience; the server is what refuses.
+
+**Microsoft sign-in can't be used to walk into another clinic.** The app is one multi-tenant Entra registration. Each clinic names the directory (tenant) it trusts, and an invite only works for someone signing in from that directory with the invited email. After the first sign-in the person is matched by their tenant and object ID, which never change, not by email. The ID token's signature, audience, expiry, nonce and issuer (it must name the same tenant as the token's `tid`) are all checked, and personal Microsoft accounts are turned away. `test/entra.test.ts` signs tokens with a local key to check each refusal.
+
 ## How it's tested
 
 Every push and pull request runs two jobs on GitHub Actions: typecheck, lint, unit and integration tests and a production build in one, browser tests in the other.
@@ -73,7 +89,8 @@ Every push and pull request runs two jobs on GitHub Actions: typecheck, lint, un
 |---|---|---|
 | Unit | The availability engine (working hours, minimum notice, cleaning gaps, the booking window, picking the least busy person) and the English/Arabic question parser | `src/lib/availability.test.ts`, `test/understand.test.ts` |
 | Integration, on a real Postgres engine | Holds, confirmations, moves and cancels against the actual schema and constraints. Five holds fired at one slot at the same moment; exactly one wins. The assistant's writes, reminders that send once, tenant scoping | `test/*.test.ts` (PGlite, in memory) |
-| End to end, in Chromium | A patient books and gets a confirmation; the form refuses missing details; the page opens in Arabic, right to left, and switches to English; a new online booking appears on the front desk's list. Each runs on a desktop and a phone-sized screen | `e2e/booking.spec.ts` (Playwright) |
+| Access | What each role may do; Microsoft ID tokens with the wrong audience, signer, issuer or nonce, expired or from a personal account; invites accepted only from the trusted directory; returning staff matched by object ID; removed staff locked out; every change logged | `src/lib/permissions.test.ts`, `test/entra.test.ts`, `test/team.test.ts` |
+| End to end, in Chromium | A patient books and gets a confirmation; the form refuses missing details; the page opens in Arabic, right to left, and switches to English; a new online booking appears on the front desk's list; the owner turns on Microsoft sign-in, invites and withdraws a receptionist, and finds both in the activity log. Each runs on a desktop and a phone-sized screen | `e2e/*.spec.ts` (Playwright) |
 
 The browser tests run the production build against a fresh embedded database seeded with the demo clinic, so they need no external services and each run starts clean. Server code takes "now" as an argument where it matters, so tests with fixed dates keep passing as the calendar moves on.
 
@@ -104,6 +121,15 @@ Two crons come with it (`vercel.json`): the daily reminder sweep, and a nightly 
 
 Optional: `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_TEMPLATE` for real WhatsApp delivery; `RESEND_API_KEY` and `EMAIL_FROM` for email.
 
+### Microsoft sign-in for staff (optional)
+
+1. In the [Microsoft Entra admin center](https://entra.microsoft.com), go to **App registrations → New registration**. Under supported account types pick **Accounts in any organizational directory (multitenant)**. Add a **Web** redirect URI: `https://<your-domain>/api/auth/microsoft/callback`.
+2. Under **Certificates & secrets**, create a client secret.
+3. Set `MICROSOFT_CLIENT_ID` (the Application (client) ID), `MICROSOFT_CLIENT_SECRET` and `APP_URL` (`https://<your-domain>`, no trailing slash).
+4. In the dashboard, the owner opens **Access**, pastes their organisation's **Directory (tenant) ID** (Entra admin center → Overview) and invites people by their work email. They sign in from the login page with **Sign in with Microsoft**.
+
+Without these keys the Microsoft button is hidden and everything else works as before.
+
 Without a database the deployment still works: it falls back to an embedded Postgres in `/tmp`, seeded with the demo, which resets when the instance does.
 
 ## Project layout
@@ -113,14 +139,15 @@ src/
   app/
     b/[slug]/            public booking page
     m/[token]/           patient's manage link
-    dashboard/           the front desk (Today, Bookings, Assistant, ...)
-    api/                 booking, availability and cron routes (reminders, demo reset)
+    dashboard/           the front desk (Today, Bookings, Assistant, Access, Activity, ...)
+    api/                 booking, availability, Microsoft sign-in and cron routes
   components/booking/    day strip, slot grid, ticket, booking flow
   components/dashboard/  timeline, booking sheet, insights charts, ...
   db/                    schema, SQL migrations, demo seed
-  lib/                   availability engine, time zones, message templates
+  lib/                   availability engine, time zones, message templates, permissions
   lib/assistant/         reading English and Arabic questions into steps
-  server/                bookings, notifications, reminders, assistant replies
+  server/                bookings, notifications, reminders, assistant replies,
+                         team access and audit log, Entra ID token checks
 test/                    integration tests on PGlite
 e2e/                     browser tests (Playwright)
 ```

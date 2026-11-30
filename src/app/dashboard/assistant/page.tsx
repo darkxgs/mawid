@@ -24,7 +24,7 @@ const shortName = (name: string) => {
 
 async function Assistant() {
   await connection();
-  const { db, business } = await requireBusiness();
+  const { db, business } = await requireBusiness("assistant.use");
   const catalog = await getCatalog(db, business);
   // Suggest someone who is actually working today, so the first answer isn't empty.
   const weekday = weekdayOf(localDate(new Date(), business.timezone));
